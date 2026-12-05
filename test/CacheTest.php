@@ -3,7 +3,6 @@
 /**
  * CacheTest.php
  *
- * @since     2011-05-23
  * @category  Library
  * @package   File
  * @author    Nicola Asuni <info@tecnick.com>
@@ -23,7 +22,6 @@ use PHPUnit\Framework\Attributes\RunInSeparateProcess;
 /**
  * Cache class test
  *
- * @since     2011-05-23
  * @category  Library
  * @package   File
  * @author    Nicola Asuni <info@tecnick.com>

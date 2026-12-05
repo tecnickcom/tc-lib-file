@@ -3,7 +3,6 @@
 /**
  * DeprecatingStreamWrapper.php
  *
- * @since     2026-08-26
  * @category  Library
  * @package   File
  * @author    Nicola Asuni <info@tecnick.com>

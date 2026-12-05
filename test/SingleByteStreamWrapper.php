@@ -3,7 +3,6 @@
 /**
  * SingleByteStreamWrapper.php
  *
- * @since     2026-04-30
  * @category  Library
  * @package   File
  * @author    Nicola Asuni <info@tecnick.com>

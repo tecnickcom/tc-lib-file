@@ -3,7 +3,6 @@
 /**
  * ExceptionTest.php
  *
- * @since     2015-07-28
  * @category  Library
  * @package   File
  * @author    Nicola Asuni <info@tecnick.com>
@@ -19,7 +18,6 @@ namespace Test;
 /**
  * Exception class test
  *
- * @since     2015-07-28
  * @category  Library
  * @package   File
  * @author    Nicola Asuni <info@tecnick.com>
