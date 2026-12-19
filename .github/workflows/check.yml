@@ -25,7 +25,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        php-version: ["8.2", "8.3", "8.4", "8.5"]
+        php-version: ["8.2", "8.3", "8.4", "8.5", "8.6"]
         # Windows and macOS carry a large share of the path-handling code
         # (drive letters, separator normalization, case-insensitive and
         # normalization-insensitive volumes, tempnam() prefix truncation),
