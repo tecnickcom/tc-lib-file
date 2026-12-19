@@ -3174,7 +3174,7 @@ class FileTest extends TestUtil
         // relative target can only be resolved against the initial URL.
         $handle = \curl_init();
         $this->assertInstanceOf(\CurlHandle::class, $handle);
-        $this->assertSame('', (string) \curl_getinfo($handle, CURLINFO_EFFECTIVE_URL));
+        $this->assertSame('', \curl_getinfo($handle, CURLINFO_EFFECTIVE_URL));
 
         $acceptedFlag = false;
         $args = [&$acceptedFlag, 'https://example.com/start'];
