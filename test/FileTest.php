@@ -52,6 +52,7 @@ class FileTest extends TestUtil
      * Start a local PHP built-in HTTP server so that cURL tests can reach
      * a real HTTP endpoint without requiring external network access.
      */
+    #[\Override]
     public static function setUpBeforeClass(): void
     {
         if (!\function_exists('curl_init')) {
@@ -148,6 +149,7 @@ class FileTest extends TestUtil
     /**
      * Shut down the local HTTP server started in setUpBeforeClass().
      */
+    #[\Override]
     public static function tearDownAfterClass(): void
     {
         if (self::$serverProcess !== null) {
@@ -242,7 +244,7 @@ class FileTest extends TestUtil
     /**
      * Keys of $_SERVER that individual tests set to drive the alt-path helpers.
      */
-    private const SERVER_KEYS = ['DOCUMENT_ROOT', 'HTTP_HOST', 'HTTPS', 'SCRIPT_URI'];
+    private const array SERVER_KEYS = ['DOCUMENT_ROOT', 'HTTP_HOST', 'HTTPS', 'SCRIPT_URI'];
 
     /**
      * Capture the request-metadata entries before each test.
@@ -250,6 +252,7 @@ class FileTest extends TestUtil
      * These entries are process-global, so they are restored in tearDown()
      * independently of the backupGlobals setting in phpunit.xml.dist.
      */
+    #[\Override]
     protected function setUp(): void
     {
         parent::setUp();
@@ -263,6 +266,7 @@ class FileTest extends TestUtil
     /**
      * Restore the request-metadata entries captured in setUp().
      */
+    #[\Override]
     protected function tearDown(): void
     {
         foreach ($this->serverBackup as $key => $value) {
@@ -2667,6 +2671,7 @@ class FileTest extends TestUtil
                 return $this->caseInsensitiveDefault($osFamily, $hint);
             }
 
+            #[\Override]
             protected function probeCaseInsensitive(string $hint): ?bool
             {
                 return $this->probeResult;
@@ -2723,6 +2728,7 @@ class FileTest extends TestUtil
                 return $this->probeCaseInsensitive($hint);
             }
 
+            #[\Override]
             protected function flipLastAlphaCase(string $str): string
             {
                 return $str; // simulate a path with no ASCII letter
@@ -3206,6 +3212,7 @@ class FileTest extends TestUtil
     private static function fileTreatingEveryResponseAsARedirect(array $allowedHosts): \Com\Tecnick\File\File
     {
         return new class($allowedHosts) extends \Com\Tecnick\File\File {
+            #[\Override]
             protected function isRedirectStatus(\CurlHandle $curlHandle): bool
             {
                 return true;

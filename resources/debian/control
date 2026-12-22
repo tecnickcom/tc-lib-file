@@ -12,7 +12,7 @@ Vcs-Browser: https://github.com/~#VENDOR#~/~#PROJECT#~
 Package: ~#PKGNAME#~
 Provides: php-~#PROJECT#~
 Architecture: all
-Depends: php (>= 8.2.0), php-curl, php-pcre, ${misc:Depends}
+Depends: php (>= 8.3.0), php-curl, php-pcre, ${misc:Depends}
 Recommends: php-intl
 Description: PHP File library
  PHP library for safe low-level file access: byte-level reads, path

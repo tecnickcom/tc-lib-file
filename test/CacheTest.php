@@ -1029,6 +1029,7 @@ class CacheTest extends TestUtil
              * Make every attempt produce the same name so the collision branch
              * is reached deterministically instead of on a 1-in-2^128 chance.
              */
+            #[\Override]
             protected function randomToken(int $bytes): string
             {
                 return 'fixedtoken';
@@ -1229,6 +1230,7 @@ class CacheTest extends TestUtil
              */
             private int $calls = 0;
 
+            #[\Override]
             protected function randomToken(int $bytes): string
             {
                 // The prefix is drawn from this method too, before the counter

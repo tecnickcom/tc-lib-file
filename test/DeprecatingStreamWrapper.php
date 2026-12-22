@@ -28,7 +28,7 @@ class DeprecatingStreamWrapper
     /**
      * Message raised on the first read.
      */
-    public const MESSAGE = 'a deprecation from inside a suppressed call';
+    public const string MESSAGE = 'a deprecation from inside a suppressed call';
 
     public mixed $context;
 
