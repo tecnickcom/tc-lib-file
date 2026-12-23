@@ -18,17 +18,26 @@ We strongly recommend always running the latest release.
 
 If you discover a security vulnerability, or suspect one, follow responsible disclosure:
 
-1. **Email** the maintainer directly at **[info@tecnick.com](mailto:info@tecnick.com)** with the subject line:  
-   `[SECURITY] tc-lib-file: <brief description>`
+1. Report it privately through one of these channels:
+   - **GitHub Security (preferred)**: [open a private vulnerability report](https://github.com/tecnickcom/tc-lib-file/security/advisories/new).
+   - **Email**: write to the maintainer at **[info@tecnick.com](mailto:info@tecnick.com)** with the subject line:  
+     `[SECURITY] tc-lib-file: <brief description>`
 2. Include as much detail as possible (see [What to include](#what-to-include) below).
 3. You will receive an acknowledgement as soon as possible.
 4. We will work on a fix or mitigation as promptly as the complexity of the issue allows.
 
-If you do not receive a timely response, please follow up by replying to the same email thread.
+If you do not receive a timely response, please follow up by replying in the same GitHub report or email thread.
 
 ---
 
 ## What to Include
+
+> [!IMPORTANT]
+> Please describe the problem, not the solution.
+>
+> Patches, diffs, and proposed code included in vulnerability reports cannot be used: unsolicited code cannot be merged without a signed CLA, and reading it prevents the change from being implemented independently.
+>
+> Pull requests are restricted to project collaborators and require a signed CLA, so please keep reports focused on the behaviour you observed.
 
 A high-quality report helps us triage and fix issues faster. Please provide:
 
@@ -38,7 +47,6 @@ A high-quality report helps us triage and fix issues faster. Please provide:
 - **Expected vs. actual behaviour**: what you expected to happen and what actually happened.
 - **Environment**: PHP version, OS, library version (output of `composer show tecnickcom/tc-lib-file`).
 - **CVE / CWE reference** (optional): if you have already identified a relevant classification.
-- **Suggested fix** (optional): a patch or proposed mitigation if you have one.
 
 ---
 
@@ -99,13 +107,21 @@ Redirect processing is controlled by cURL options:
 
 - `CURLOPT_MAXREDIRS => 0` (the default) makes libcurl refuse every redirect. A 3xx
   response is reported as an unreadable URL, so there is no unvalidated hop to guard.
+  The same applies when the option is absent, for example from a custom
+  `defaultCurlOpts`.
 - `CURLOPT_MAXREDIRS > 0` enables redirect handling, and every `Location` target is
-  validated against `allowedHosts` before it is followed.
+  validated against `allowedHosts` before it is followed. The URL libcurl finally
+  reached is validated as well, before the content is returned.
+
+A relative `Location` with a colon in its first path segment, such as `http:/host/`, is
+not a valid relative reference (RFC 3986, section 4.2) and is refused.
 
 A `Location` header on a response that is not a 3xx is ignored, because libcurl never
 acts on it there.
 
 If you enable redirects, ensure every possible redirect target host is present in `allowedHosts`.
+List IP addresses in canonical form (`127.0.0.1`, `[::1]`), which is the form libcurl
+reports for the URL it reached.
 
 ```php
 $file = new \Com\Tecnick\File\File(
@@ -149,6 +165,7 @@ supplied for those are replaced without warning.
 
 | Channel | Details |
 |---------|---------|
+| Security report (preferred) | <https://github.com/tecnickcom/tc-lib-file/security/advisories/new> |
 | Security email | [info@tecnick.com](mailto:info@tecnick.com) |
 | Project website | <https://tcpdf.org> |
 | GitHub repository | <https://github.com/tecnickcom/tc-lib-file> |
