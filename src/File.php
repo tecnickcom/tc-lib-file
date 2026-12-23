@@ -94,7 +94,8 @@ class File
      *   so 'example.com:443' matches 'https://example.com/'.
      *
      * An IPv6 host must be written in bracketed form ('[::1]', '[::1]:8080'),
-     * and an internationalized domain in its A-label (punycode) form.
+     * and an internationalized domain in its A-label (punycode) form. An IP
+     * address must be in canonical form ('127.0.0.1', '[::1]').
      *
      * @var array<string>
      */
@@ -487,6 +488,7 @@ class File
      * Progress callback factory rejecting a response that declares a size over
      * the limit, before any of its body is read.
      *
+     * A 3xx response is exempt, since its body is never returned as content.
      * The limit itself is enforced by createWriteCallback().
      *
      * @param bool $declaredOversize Flag set when the declared size is over the limit.
@@ -496,12 +498,16 @@ class File
     private function createDeclaredSizeCallback(bool &$declaredOversize): callable
     {
         $maxSize = $this->maxRemoteSize;
-        return static function ($_curlResource, $downloadSize, $_downloaded, $_uploadSize, $_uploaded) use (
+        return function ($curlResource, $downloadSize, $_downloaded, $_uploadSize, $_uploaded) use (
             &$declaredOversize,
             $maxSize,
         ): int {
             // @phpstan-ignore-next-line
             if ((int) $downloadSize > $maxSize) {
+                if ($curlResource instanceof \CurlHandle && $this->isRedirectStatus($curlResource)) {
+                    return 0;
+                }
+
                 $declaredOversize = true;
                 // Returning non-zero aborts the transfer.
                 return 1;
@@ -553,7 +559,9 @@ class File
      * Build an absolute URL from a redirect Location header value.
      *
      * Supports absolute, scheme-relative, root-relative and relative
-     * redirect targets.
+     * redirect targets. The scheme of an absolute target is lowercased. A
+     * target with a scheme that is not followed by '//', or with a scheme other
+     * than http and https, is invalid.
      *
      * @param string $location Redirect target from Location header.
      * @param string $baseUrl  Effective URL of the current response.
@@ -568,7 +576,14 @@ class File
         }
 
         if (\preg_match('%^[Hh][Tt][Tt][Pp][Ss]?://%', $location) === 1) {
-            return $location;
+            $schemeLength = \strcspn($location, ':');
+
+            return \strtolower(\substr($location, 0, $schemeLength)) . \substr($location, $schemeLength);
+        }
+
+        // A leading scheme (RFC 3986, section 3.1) makes the target absolute.
+        if (\preg_match('%^[A-Za-z][A-Za-z0-9+.\-]*:%', $location) === 1) {
+            return false;
         }
 
         $base = \parse_url($baseUrl);
@@ -666,8 +681,8 @@ class File
      * @param string $url URL to read.
      *
      * @return string|false Remote content, or FALSE when the URL is not
-     *                      allowlisted, the response is an unfollowed redirect,
-     *                      or the transfer fails.
+     *                      allowlisted, the final response is a 3xx, or the
+     *                      transfer fails.
      *
      * @throws FileException if the remote transfer is aborted due to max size,
      *                       or a configured cURL option is not valid or cannot
@@ -695,59 +710,57 @@ class File
         }
 
         $curlopts = $this->mergeCurlOptions($curlopts);
-        $curlopts[CURLOPT_URL] = $url;
 
-        // The post-merge value is the one libcurl acts on.
-        $followLocation = (bool) ($curlopts[CURLOPT_FOLLOWLOCATION] ?? false);
+        $followRedirects =
+            (int) ($curlopts[CURLOPT_FOLLOWLOCATION] ?? 0) !== 0 && (int) ($curlopts[CURLOPT_MAXREDIRS] ?? 0) !== 0;
+        if (!$followRedirects) {
+            // The limit is removed because libcurl also counts the resend that
+            // answers an authentication challenge as a redirect.
+            $curlopts[CURLOPT_FOLLOWLOCATION] = false;
+            unset($curlopts[CURLOPT_MAXREDIRS]);
+        }
+
+        $reserved = [CURLOPT_URL => $url];
 
         // Reject a response that declares a size over the limit before any of
         // its body is buffered.
         $declaredOversize = false;
-        $curlopts[CURLOPT_NOPROGRESS] = false;
+        $reserved[CURLOPT_NOPROGRESS] = false;
         $declaredSizeCallback = $this->createDeclaredSizeCallback($declaredOversize);
-        $curlopts[CURLOPT_PROGRESSFUNCTION] = $declaredSizeCallback;
+        $reserved[CURLOPT_PROGRESSFUNCTION] = $declaredSizeCallback;
 
         // libcurl prefers CURLOPT_XFERINFOFUNCTION when both are set, so it is
         // pinned to the same callback.
         if (\defined('CURLOPT_XFERINFOFUNCTION')) {
-            $curlopts[CURLOPT_XFERINFOFUNCTION] = $declaredSizeCallback;
+            $reserved[CURLOPT_XFERINFOFUNCTION] = $declaredSizeCallback;
         }
 
         // Buffer the body here rather than through CURLOPT_RETURNTRANSFER, so
-        // that the limit bounds the bytes reaching PHP memory. Assigned after
-        // the merge, so it supersedes a caller-supplied write callback.
+        // that the limit bounds the bytes reaching PHP memory.
         $body = '';
         $bytesRead = 0;
         $oversize = false;
-        $curlopts[CURLOPT_WRITEFUNCTION] = $this->createWriteCallback($body, $bytesRead, $oversize);
+        $reserved[CURLOPT_WRITEFUNCTION] = $this->createWriteCallback($body, $bytesRead, $oversize);
 
         $invalidRedirect = false;
-        $maxRedirects = (int) ($curlopts[CURLOPT_MAXREDIRS] ?? 0);
-        if ($maxRedirects !== 0) {
-            $curlopts[CURLOPT_HEADERFUNCTION] = $this->createRedirectValidationCallback($invalidRedirect, $url);
+        if ($followRedirects) {
+            $reserved[CURLOPT_HEADERFUNCTION] = $this->createRedirectValidationCallback($invalidRedirect, $url);
         }
 
-        // curl_setopt_array() raises a ValueError for an unrecognized option
-        // name and returns false for a rejected value, applying none of the
-        // remaining options. Both become the library exception.
-        try {
-            $optionsApplied = \curl_setopt_array($curlHandle, $curlopts);
-
-            // @mago-expect analysis:avoid-catching-error -- converted to the library exception type.
-        } catch (\ValueError $valueError) {
-            throw new FileException('invalid cURL option: ' . $valueError->getMessage(), 0, $valueError);
-        }
-
-        if (!$optionsApplied) {
-            throw new FileException('unable to apply the cURL options: one of them was rejected by this libcurl build');
-        }
+        // The options are applied in array order, and CURLOPT_RETURNTRANSFER,
+        // CURLOPT_FILE and CURLOPT_WRITEHEADER replace a callback set before
+        // them, so the reserved options are placed last.
+        $this->applyCurlOptions($curlHandle, \array_diff_key($curlopts, $reserved) + $reserved);
 
         $ret = \curl_exec($curlHandle);
 
-        // Checked ahead of the size guards so that a rejected redirect is
-        // always reported as an unreadable URL rather than as an oversize
-        // transfer.
-        if ($invalidRedirect) {
+        // Checked ahead of the size guards so that a redirect is always
+        // reported as an unreadable URL rather than as an oversize transfer.
+        if ($invalidRedirect || $this->isRedirectStatus($curlHandle)) {
+            return false;
+        }
+
+        if ($followRedirects && !$this->isAllowedRedirectResult($curlHandle)) {
             return false;
         }
 
@@ -775,17 +788,58 @@ class File
             return false;
         }
 
-        // A redirect that libcurl was not asked to follow completes with
-        // CURLE_OK, so its 3xx body is rejected here instead of being returned
-        // as the file content.
-        if (!$followLocation && $this->isRedirectStatus($curlHandle)) {
-            return false;
-        }
-
         // The body was accumulated by the write callback, so curl_exec()'s own
         // return value carries no content. The CurlHandle is released
         // automatically when it goes out of scope.
         return $body;
+    }
+
+    /**
+     * Apply the cURL options to a handle, in array order.
+     *
+     * curl_setopt_array() raises a ValueError for an unrecognized option name,
+     * raises a TypeError for a value of the wrong type, and returns false for a
+     * rejected value, applying none of the remaining options. All of them become
+     * the library exception.
+     *
+     * @param \CurlHandle $curlHandle Handle to configure.
+     * @param array<int, bool|int|string|callable|resource> $curlopts cURL options.
+     *
+     * @throws FileException if an option is not valid or cannot be applied.
+     */
+    private function applyCurlOptions(\CurlHandle $curlHandle, array $curlopts): void
+    {
+        try {
+            $optionsApplied = \curl_setopt_array($curlHandle, $curlopts);
+
+            // @mago-expect analysis:avoid-catching-error(2) -- converted to the library exception type.
+        } catch (\TypeError|\ValueError $error) {
+            throw new FileException('invalid cURL option: ' . $error->getMessage(), 0, $error);
+        }
+
+        if (!$optionsApplied) {
+            throw new FileException('unable to apply the cURL options: one of them was rejected by this libcurl build');
+        }
+    }
+
+    /**
+     * Tell whether the URL reached by following redirects is allowlisted.
+     *
+     * The URL is the one computed by libcurl. It is not checked when the
+     * libcurl redirect count is zero. That count includes the resends that
+     * answer an authentication challenge.
+     *
+     * @param \CurlHandle $curlHandle Handle of the completed transfer.
+     */
+    protected function isAllowedRedirectResult(\CurlHandle $curlHandle): bool
+    {
+        if ((int) \curl_getinfo($curlHandle, CURLINFO_REDIRECT_COUNT) === 0) {
+            return true;
+        }
+
+        $url = \curl_getinfo($curlHandle, CURLINFO_EFFECTIVE_URL);
+
+        return $this->isValidURL($url);
     }
 
     /**

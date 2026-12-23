@@ -900,9 +900,8 @@ class FileTest extends TestUtil
     }
 
     /**
-     * With the default CURLOPT_MAXREDIRS of 0 no redirect-validation callback
-     * is installed, and cURL refuses to follow the redirect rather than
-     * silently returning the redirect body.
+     * With the default CURLOPT_MAXREDIRS of 0 redirects are not followed, and
+     * the redirect response is reported as unreadable rather than as content.
      *
      * @throws \Com\Tecnick\File\Exception
      */
@@ -3639,8 +3638,8 @@ class FileTest extends TestUtil
      * 3xx completes with CURLE_OK and is reported as an unreadable URL by the
      * unfollowed-redirect check.
      *
-     * Redirect following is enabled here, since at the default
-     * CURLOPT_MAXREDIRS of 0 libcurl refuses every redirect anyway.
+     * CURLOPT_MAXREDIRS is positive here, since at the default of 0 redirects
+     * are not followed with or without open_basedir.
      *
      * Runs in a separate process, because open_basedir cannot be relaxed once
      * it is set.
@@ -4008,5 +4007,401 @@ class FileTest extends TestUtil
             'NOTFOUND-BODY',
             $file->getUrlData('http://127.0.0.1:' . self::$serverPort . '/notfound.php'),
         );
+    }
+
+    /**
+     * @return array<string, array{string}>
+     */
+    public static function unsupportedSchemeLocationProvider(): array
+    {
+        return [
+            'one slash' => ['http:/localhost:PORT/empty.php'],
+            'one slash, upper case' => ['HTTP:/localhost:PORT/empty.php'],
+            'one slash, userinfo' => ['http:/127.0.0.1@localhost:PORT/empty.php'],
+            'one slash, backslash' => ['http:/\\127.0.0.1@localhost:PORT/empty.php'],
+            'one slash, https' => ['https:/localhost:PORT/empty.php'],
+            'no slash' => ['http:localhost:PORT/empty.php'],
+            'other scheme' => ['ftp://localhost:PORT/empty.php'],
+            'other scheme, one slash' => ['ftp:/localhost:PORT/empty.php'],
+        ];
+    }
+
+    /**
+     * @param string $location Location header value.
+     *
+     * @throws \Com\Tecnick\File\Exception
+     */
+    #[DataProvider('unsupportedSchemeLocationProvider')]
+    public function testLocationWithAnUnsupportedSchemePrefixIsInvalid(string $location): void
+    {
+        $file = new \Com\Tecnick\File\File(['127.0.0.1']);
+        $buildRedirectUrl = new \ReflectionMethod($file, 'buildRedirectUrl');
+
+        $this->assertFalse($buildRedirectUrl->invoke(
+            $file,
+            \str_replace('PORT', '8080', $location),
+            'http://127.0.0.1/dir/page',
+        ));
+    }
+
+    /**
+     * @param string $location Location header value.
+     *
+     * @throws \Com\Tecnick\File\Exception
+     */
+    #[DataProvider('unsupportedSchemeLocationProvider')]
+    public function testRedirectWithAnUnsupportedSchemePrefixIsRefused(string $location): void
+    {
+        $this->requireLocalHttpServer();
+
+        if ((string) \ini_get('open_basedir') !== '') {
+            $this->markTestSkipped('Redirect-follow tests require open_basedir to be disabled');
+        }
+
+        $location = \str_replace('PORT', (string) self::$serverPort, $location);
+
+        $file = new \Com\Tecnick\File\File(['127.0.0.1']);
+        $file->setCurlOpts([CURLOPT_MAXREDIRS => 3]);
+
+        $this->assertFalse($file->getUrlData(
+            'http://127.0.0.1:' . self::$serverPort . '/redirect.php?to=' . \rawurlencode($location),
+        ));
+    }
+
+    /**
+     * A colon that does not end a valid scheme name is part of the path or of
+     * the query.
+     *
+     * @throws \Com\Tecnick\File\Exception
+     */
+    public function testLocationWithAColonOutsideASchemeIsResolved(): void
+    {
+        $file = new \Com\Tecnick\File\File(['example.test']);
+        $buildRedirectUrl = new \ReflectionMethod($file, 'buildRedirectUrl');
+
+        foreach ([
+            'a/b:c' => 'http://example.test/dir/a/b:c',
+            './a:b' => 'http://example.test/dir/./a:b',
+            '?u=http://other.test/' => 'http://example.test/dir/?u=http://other.test/',
+            '/a:b' => 'http://example.test/a:b',
+            'report_10:30.pdf' => 'http://example.test/dir/report_10:30.pdf',
+            '2024-01-01T10:00:00.pdf' => 'http://example.test/dir/2024-01-01T10:00:00.pdf',
+            ':/other.test/' => 'http://example.test/dir/:/other.test/',
+        ] as $location => $expected) {
+            $this->assertSame(
+                $expected,
+                $buildRedirectUrl->invoke($file, $location, 'http://example.test/dir/page'),
+                $location,
+            );
+        }
+    }
+
+    /**
+     * @throws \Com\Tecnick\File\Exception
+     */
+    public function testRedirectToARelativeNameWithAColonIsFollowed(): void
+    {
+        $this->requireLocalHttpServer();
+
+        if ((string) \ini_get('open_basedir') !== '') {
+            $this->markTestSkipped('Redirect-follow tests require open_basedir to be disabled');
+        }
+
+        $file = new \Com\Tecnick\File\File(['127.0.0.1']);
+        $file->setCurlOpts([CURLOPT_MAXREDIRS => 3]);
+
+        $this->assertSame(
+            'PLAIN-200-BODY',
+            $file->getUrlData(
+                'http://127.0.0.1:' . self::$serverPort . '/redirect.php?to='
+                    . \rawurlencode('report_10:30/../location200.php'),
+            ),
+        );
+    }
+
+    /**
+     * @throws \Com\Tecnick\File\Exception
+     */
+    public function testRedirectWithAnUppercaseSchemeIsValidatedAsHttp(): void
+    {
+        $file = new \Com\Tecnick\File\File(['127.0.0.1']);
+        $buildRedirectUrl = new \ReflectionMethod($file, 'buildRedirectUrl');
+        $this->assertSame('https://Example.test/A', $buildRedirectUrl->invoke(
+            $file,
+            'HTTPS://Example.test/A',
+            'http://127.0.0.1/',
+        ));
+
+        $this->requireLocalHttpServer();
+
+        if ((string) \ini_get('open_basedir') !== '') {
+            $this->markTestSkipped('Redirect-follow tests require open_basedir to be disabled');
+        }
+
+        $file->setCurlOpts([CURLOPT_MAXREDIRS => 3]);
+        $url = 'http://127.0.0.1:' . self::$serverPort . '/redirect.php?to=';
+
+        $this->assertSame(
+            'PLAIN-200-BODY',
+            $file->getUrlData($url . \rawurlencode('HTTP://127.0.0.1:' . self::$serverPort . '/location200.php')),
+        );
+        $this->assertFalse($file->getUrlData(
+            $url . \rawurlencode('HTTP://localhost:' . self::$serverPort . '/location200.php'),
+        ));
+    }
+
+    /**
+     * The targets are readable when redirects are enabled, so a false is the
+     * redirect being refused.
+     *
+     * @throws \Com\Tecnick\File\Exception
+     */
+    public function testRedirectIsRefusedWhenDefaultCurlOptsOmitMaxRedirs(): void
+    {
+        $this->requireLocalHttpServer();
+
+        $url = 'http://127.0.0.1:' . self::$serverPort . '/redirect.php?to=';
+
+        foreach ([
+            'FOLLOWLOCATION absent' => [CURLOPT_TIMEOUT => 10],
+            'FOLLOWLOCATION set' => [CURLOPT_TIMEOUT => 10, CURLOPT_FOLLOWLOCATION => true],
+        ] as $label => $options) {
+            $file = new \Com\Tecnick\File\File(allowedHosts: ['127.0.0.1'], defaultCurlOpts: $options);
+
+            $this->assertFalse($file->getUrlData($url . '/location200.php'), $label);
+            $this->assertFalse(
+                $file->getUrlData($url . \rawurlencode('http://localhost:' . self::$serverPort . '/location200.php')),
+                $label,
+            );
+        }
+    }
+
+    /**
+     * libcurl counts the request resent after a 401 challenge as a redirect.
+     *
+     * @throws \Com\Tecnick\File\Exception
+     */
+    public function testAuthenticationChallengeIsAnsweredWhenRedirectsAreDisabled(): void
+    {
+        $this->requireLocalHttpServer();
+
+        $url = 'http://127.0.0.1:' . self::$serverPort . '/digest.php';
+        $credentials = [CURLOPT_HTTPAUTH => CURLAUTH_DIGEST, CURLOPT_USERPWD => 'user:password'];
+
+        foreach ([
+            'default options' => new \Com\Tecnick\File\File(['127.0.0.1'], 52_428_800, $credentials),
+            'MAXREDIRS absent' => new \Com\Tecnick\File\File(['127.0.0.1'], 52_428_800, $credentials, [
+                CURLOPT_TIMEOUT => 10,
+            ]),
+            'redirects enabled' => new \Com\Tecnick\File\File(
+                ['127.0.0.1'],
+                52_428_800,
+                $credentials + [CURLOPT_MAXREDIRS => 3],
+            ),
+        ] as $label => $file) {
+            $this->assertSame('DIGEST-BODY', $file->getUrlData($url), $label);
+        }
+
+        // Without credentials the challenge is a failed transfer.
+        $this->assertFalse((new \Com\Tecnick\File\File(['127.0.0.1']))->getUrlData($url));
+    }
+
+    /**
+     * The start URL, the Location target and the URL reported by libcurl are
+     * validated in turn; only the last one is rejected here.
+     *
+     * @throws \Com\Tecnick\File\Exception
+     */
+    public function testRedirectResultOutsideTheAllowlistIsRejected(): void
+    {
+        $this->requireLocalHttpServer();
+
+        if ((string) \ini_get('open_basedir') !== '') {
+            $this->markTestSkipped('Redirect-follow tests require open_basedir to be disabled');
+        }
+
+        $file = new class(['127.0.0.1'], 52_428_800, [CURLOPT_MAXREDIRS => 3]) extends \Com\Tecnick\File\File {
+            /**
+             * @var list<string>
+             */
+            public array $validated = [];
+
+            #[\Override]
+            public function isValidURL(string &$url): bool
+            {
+                $this->validated[] = $url;
+
+                return \count($this->validated) < 3;
+            }
+        };
+
+        $base = 'http://127.0.0.1:' . self::$serverPort;
+        $start = $base . '/redirect.php?to=/empty.php';
+        $this->assertFalse($file->getUrlData($start));
+        $this->assertSame([$start, $base . '/empty.php', $base . '/empty.php'], $file->validated);
+
+        // Without a redirect only the start URL is validated.
+        $file->validated = [];
+        $this->assertSame('', $file->getUrlData($base . '/empty.php'));
+        $this->assertSame([$base . '/empty.php'], $file->validated);
+    }
+
+    /**
+     * @return array<string, array{int}>
+     */
+    public static function redirectStatusProvider(): array
+    {
+        return [
+            'status 300' => [300],
+            'status 301' => [301],
+            'status 302' => [302],
+            'status 303' => [303],
+            'status 304' => [304],
+            'status 305' => [305],
+            'status 307' => [307],
+            'status 308' => [308],
+        ];
+    }
+
+    /**
+     * @param int $code HTTP status code.
+     *
+     * @throws \Com\Tecnick\File\Exception
+     */
+    #[DataProvider('redirectStatusProvider')]
+    public function testRedirectStatusWithoutALocationIsNotReturnedAsContent(int $code): void
+    {
+        $this->requireLocalHttpServer();
+
+        $path = '/status.php?code=' . $code;
+        $base = 'http://127.0.0.1:' . self::$serverPort;
+
+        $file = new \Com\Tecnick\File\File(['127.0.0.1']);
+        $this->assertFalse($file->getUrlData($base . $path));
+
+        $file->setCurlOpts([CURLOPT_MAXREDIRS => 3]);
+        $this->assertFalse($file->getUrlData($base . $path));
+        $this->assertFalse($file->getUrlData($base . '/redirect.php?to=' . \rawurlencode($path)));
+    }
+
+    /**
+     * The size limit applies to the content, not to the body of a redirect.
+     *
+     * @throws \Com\Tecnick\File\Exception
+     */
+    public function testRedirectBodyOverTheSizeLimitIsNotAnOversizeError(): void
+    {
+        $this->requireLocalHttpServer();
+
+        $base = 'http://127.0.0.1:' . self::$serverPort;
+        $redirect = $base . '/status.php?code=302&size=2000&to=';
+
+        $file = new \Com\Tecnick\File\File(['127.0.0.1'], 100);
+        $this->assertFalse($file->getUrlData($redirect . '/location200.php'));
+        $this->assertFalse($file->getUrlData($base . '/status.php?code=302&size=2000'));
+
+        if ((string) \ini_get('open_basedir') !== '') {
+            $this->markTestSkipped('Redirect-follow tests require open_basedir to be disabled');
+        }
+
+        $file->setCurlOpts([CURLOPT_MAXREDIRS => 3]);
+        $this->assertSame('PLAIN-200-BODY', $file->getUrlData($redirect . '/location200.php'));
+
+        // The limit still applies to the redirect target.
+        foreach (['/large.php', '/chunked.php'] as $target) {
+            try {
+                $file->getUrlData($redirect . $target);
+                $this->fail('getUrlData() returned an oversize response: ' . $target);
+            } catch (\Com\Tecnick\File\Exception $exception) {
+                $this->assertStringContainsString('exceeds maximum allowed size', $exception->getMessage());
+            }
+        }
+    }
+
+    /**
+     * CURLOPT_RETURNTRANSFER and CURLOPT_FILE reset the write callback when
+     * they are applied after it. chunked.php declares no length, so only the
+     * write callback bounds it.
+     *
+     * @throws \Com\Tecnick\File\Exception
+     */
+    public function testWriteCallbackIsAppliedAfterTheOptionsThatResetIt(): void
+    {
+        $this->requireLocalHttpServer();
+
+        $stream = \tmpfile();
+        $this->assertIsResource($stream);
+
+        $url = 'http://127.0.0.1:' . self::$serverPort . '/chunked.php';
+        $callback = static fn($_curlHandle, string $chunk): int => \strlen($chunk);
+
+        foreach ([
+            'RETURNTRANSFER' => [CURLOPT_WRITEFUNCTION => $callback],
+            'FILE' => [CURLOPT_WRITEFUNCTION => $callback, CURLOPT_FILE => $stream],
+        ] as $label => $options) {
+            $file = new \Com\Tecnick\File\File(['127.0.0.1'], 1000, $options);
+            $this->assertSame(1000, \strlen((string) $file->getUrlData($url)), $label);
+
+            try {
+                $file->setMaxRemoteSize(500)->getUrlData($url);
+                $this->fail('the size limit was displaced: ' . $label);
+            } catch (\Com\Tecnick\File\Exception $exception) {
+                $this->assertStringContainsString('aborted after', $exception->getMessage(), $label);
+            }
+        }
+    }
+
+    /**
+     * CURLOPT_WRITEHEADER resets the header callback when it is applied after
+     * it. The chain ends on an allowlisted host, so only the header callback
+     * refuses the hop in between.
+     *
+     * @throws \Com\Tecnick\File\Exception
+     */
+    public function testRedirectValidationIsAppliedAfterTheOptionsThatResetIt(): void
+    {
+        $this->requireLocalHttpServer();
+
+        if ((string) \ini_get('open_basedir') !== '') {
+            $this->markTestSkipped('Redirect-follow tests require open_basedir to be disabled');
+        }
+
+        $stream = \tmpfile();
+        $this->assertIsResource($stream);
+
+        $base = 'http://127.0.0.1:' . self::$serverPort;
+        $target =
+            'http://localhost:' . self::$serverPort . '/redirect.php?to=' . \rawurlencode($base . '/location200.php');
+        $url = $base . '/redirect.php?to=' . \rawurlencode($target);
+
+        $options = [
+            CURLOPT_MAXREDIRS => 3,
+            CURLOPT_HEADERFUNCTION => static fn($_curlHandle, string $line): int => \strlen($line),
+            CURLOPT_WRITEHEADER => $stream,
+        ];
+
+        $this->assertFalse((new \Com\Tecnick\File\File(['127.0.0.1'], 52_428_800, $options))->getUrlData($url));
+
+        // The chain is readable when both hosts are allowlisted.
+        $file = new \Com\Tecnick\File\File(['127.0.0.1', 'localhost'], 52_428_800, $options);
+        $this->assertSame('PLAIN-200-BODY', $file->getUrlData($url));
+    }
+
+    /**
+     * @throws \Com\Tecnick\File\Exception
+     */
+    public function testCurlOptionOfTheWrongTypeIsReportedAsALibraryException(): void
+    {
+        foreach ([CURLOPT_HTTPHEADER, CURLOPT_RESOLVE, CURLOPT_FILE] as $option) {
+            $file = new \Com\Tecnick\File\File(['example.com'], 52_428_800, [$option => 'X-A: b']);
+
+            try {
+                $file->getUrlData('http://example.com/');
+                $this->fail('getUrlData() accepted a cURL option value of the wrong type');
+            } catch (\Com\Tecnick\File\Exception $exception) {
+                $this->assertStringContainsString('invalid cURL option', $exception->getMessage());
+                $this->assertInstanceOf(\TypeError::class, $exception->getPrevious());
+            }
+        }
     }
 }

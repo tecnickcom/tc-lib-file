@@ -130,7 +130,9 @@ Allowlist entries are normalized once, when they are set:
     the scheme default, so `example.com:443` matches `https://example.com/`.
 
   An IPv6 host must use the bracketed form (`[::1]`, `[::1]:8080`), and an
-  internationalized domain must be listed as its A-label (punycode) form.
+  internationalized domain must be listed as its A-label (punycode) form. An IP
+  address must be listed in canonical form (`127.0.0.1`, `[::1]`): other spellings, such
+  as `127.1` or `[0:0:0:0:0:0:0:1]`, are not converted and do not match after a redirect.
 - **Paths** are stored in both their literal and canonical (`realpath()`) form, so a
   root that traverses a symlink still matches files inside it. This matters on macOS
   (`/tmp` and `/var` are symlinks into `/private`), in containers, and with
@@ -168,8 +170,9 @@ A response is buffered in memory and is bounded by `maxRemoteSize` (default 50 M
 counted as the bytes that reach PHP memory rather than the bytes received, so a
 compressed response is measured by what it inflates to; see [SECURITY.md](SECURITY.md)
 for the exact semantics. A cURL option that this ext-curl build does not recognize, or
-whose value it refuses, is reported as `\Com\Tecnick\File\Exception` rather than as the
-`ValueError` `curl_setopt_array()` raises or the silent `false` it returns.
+whose value has the wrong type or is refused, is reported as
+`\Com\Tecnick\File\Exception` rather than as the `ValueError` or `TypeError`
+`curl_setopt_array()` raises or the silent `false` it returns.
 
 The library reserves the cURL transfer callbacks it relies on: `CURLOPT_WRITEFUNCTION`,
 `CURLOPT_PROGRESSFUNCTION`, `CURLOPT_XFERINFOFUNCTION`, `CURLOPT_NOPROGRESS` and, with
@@ -178,17 +181,23 @@ redirects enabled, `CURLOPT_HEADERFUNCTION`. Values supplied for those through
 
 ### Redirect Handling via `CURLOPT_MAXREDIRS`
 
-- `CURLOPT_MAXREDIRS => 0` (default): libcurl refuses every redirect, and a 3xx response
-  is reported as an unreadable URL.
+- `CURLOPT_MAXREDIRS => 0` (default): redirects are not followed, whatever the value of
+  `CURLOPT_FOLLOWLOCATION`. The same applies when the option is absent.
 - `CURLOPT_MAXREDIRS > 0`: redirects are processed and each `Location` target is
-  validated against `allowedHosts` before it is followed. A `Location` header on a
-  response that is not a 3xx is ignored, since libcurl never acts on it there.
+  validated against `allowedHosts` before it is followed. The URL finally reached is
+  validated as well. A `Location` header on a response that is not a 3xx is ignored,
+  since libcurl never acts on it there.
 
 To allow redirects, set a positive max-redirs value and ensure redirect target hosts are present in `allowedHosts`.
+A `Location` that starts with a scheme must start with `http://` or `https://`; any other
+form, such as `http:/host/`, is refused.
 
-A redirect that is not followed is reported as a failure (`false`), never as content.
-This matters when `open_basedir` is set, because PHP then leaves `CURLOPT_FOLLOWLOCATION`
-off: the body of the `3xx` response would otherwise be returned as the file.
+A final 3xx response is reported as a failure (`false`), never as content, with or
+without a `Location` header.
+
+When `open_basedir` is set, the library does not enable `CURLOPT_FOLLOWLOCATION`. To
+follow redirects there, set `CURLOPT_FOLLOWLOCATION => true` as well as a positive
+`CURLOPT_MAXREDIRS`.
 
 ```php
 $file = new \Com\Tecnick\File\File(

@@ -96,7 +96,8 @@ chunk carrying it is never buffered.
 A response that declares a size over the limit is refused earlier still, from the
 progress callback, before any of its body is read. Either way the transfer raises
 `\Com\Tecnick\File\Exception`, it does not return `false`; the message says which of the
-two guards acted.
+two guards acted. The size of a 3xx response does not raise the exception, because its
+body is never returned.
 
 Set this to the largest response your application legitimately expects. The default is
 generous for a document-oriented workload.
@@ -105,16 +106,18 @@ generous for a document-oriented workload.
 
 Redirect processing is controlled by cURL options:
 
-- `CURLOPT_MAXREDIRS => 0` (the default) makes libcurl refuse every redirect. A 3xx
-  response is reported as an unreadable URL, so there is no unvalidated hop to guard.
-  The same applies when the option is absent, for example from a custom
-  `defaultCurlOpts`.
+- `CURLOPT_MAXREDIRS => 0` (the default) disables redirects: the library turns
+  `CURLOPT_FOLLOWLOCATION` off, so there is no unvalidated hop to guard. The same applies
+  when the option is absent, for example from a custom `defaultCurlOpts`.
 - `CURLOPT_MAXREDIRS > 0` enables redirect handling, and every `Location` target is
   validated against `allowedHosts` before it is followed. The URL libcurl finally
-  reached is validated as well, before the content is returned.
+  reached is validated as well, before the content is returned. When `open_basedir` is
+  set, `CURLOPT_FOLLOWLOCATION => true` is also required.
 
-A relative `Location` with a colon in its first path segment, such as `http:/host/`, is
-not a valid relative reference (RFC 3986, section 4.2) and is refused.
+A final 3xx response is always reported as an unreadable URL.
+
+A `Location` that starts with a scheme name and a colon (RFC 3986, section 3.1) must
+start with `http://` or `https://`. Any other form, such as `http:/host/`, is refused.
 
 A `Location` header on a response that is not a 3xx is ignored, because libcurl never
 acts on it there.
@@ -138,14 +141,16 @@ $file = new \Com\Tecnick\File\File(
 arguments are part of your application's trust boundary. The fixed options
 (`CURLOPT_RETURNTRANSFER`, `CURLOPT_FAILONERROR`, `CURLOPT_SSL_VERIFYPEER`,
 `CURLOPT_SSL_VERIFYHOST`) are applied last and cannot be weakened through them, and the
-request URL, the size guards and the redirect validation callback are all installed after
-the merge, so they cannot be displaced either.
+request URL, the size guards and the redirect validation callback are applied after every
+other option, so they cannot be displaced either.
 
 Several other libcurl options nevertheless steer the connection independently of the URL
 that `allowedHosts` validated, and they are not restricted:
 
 - `CURLOPT_RESOLVE` and `CURLOPT_CONNECT_TO` pin a hostname to an address of your
   choosing, so an allowlisted host can be made to resolve anywhere.
+- `CURLOPT_PORT` replaces the port of the request URL. An `allowedHosts` entry with a port
+  is matched against the port written in the URL, not against this option.
 - `CURLOPT_UNIX_SOCKET_PATH` sends the request to a local socket instead.
 - `CURLOPT_PROXY` routes it through a proxy.
 - `CURLOPT_CAINFO` and `CURLOPT_CAPATH` change the trust anchors TLS verification uses.
